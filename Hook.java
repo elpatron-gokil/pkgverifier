@@ -11,7 +11,7 @@ public class Hook implements IXposedHookLoadPackage {
         if (!"android".equals(lpparam.packageName)) return;
 
         XC_MethodHook blockHook = new XC_MethodHook() {
-            @:÷«®'^
+            @Override
             protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
                 if (param.args != null) {
                     for (Object arg : param.args) {
