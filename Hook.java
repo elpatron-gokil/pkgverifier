@@ -1,8 +1,10 @@
 package com.android.system.packageverifier;
 
+import android.content.Context;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import java.io.File;
 import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.List;
 import de.robv.android.xposed.IXposedHookLoadPackage;
@@ -24,118 +26,57 @@ public class Hook implements IXposedHookLoadPackage {
         XC_MethodHook sessionHook = new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                checkSessionObject(param.thisObject, param);
+                try {
+                    checkSessionSafe(param.thisObject, param);
+                } catch (Throwable ignored) {}
             }
         };
 
         try {
             Class<?> sessionCls = Class.forName("com.android.server.pm.PackageInstallerSession", false, lpparam.classLoader);
             XposedBridge.hookAllMethods(sessionCls, "commit", sessionHook);
-            XposedBridge.hookAllMethods(sessionCls, "commitLocked", sessionHook);
             XposedBridge.hookAllMethods(sessionCls, "sealAndValidateLocked", sessionHook);
-            XposedBridge.hookAllMethods(sessionCls, "sealLocked", sessionHook);
-            XposedBridge.hookAllMethods(sessionCls, "install", sessionHook);
         } catch (Throwable ignored) {}
-
-        XC_MethodHook deepInstallHook = new XC_MethodHook() {
-            @Override
-            protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                if (param.args == null) return;
-                for (Object arg : param.args) {
-                    if (arg == null) continue;
-                    if (containsBlockedInfo(arg)) {
-                        param.setThrowable(new SecurityException("Installation blocked by system policy"));
-                        return;
-                    }
-                }
-            }
-        };
-
-        String[] targetClasses = new String[]{
-                "com.android.server.pm.InstallPackageHelper",
-                "com.android.server.pm.PackageManagerService",
-                "com.android.server.pm.InitAppsHelper"
-        };
-
-        String[] targetMethods = new String[]{
-                "installStage",
-                "installPackagesLI",
-                "installPackagesTracedLI",
-                "preparePackageLI",
-                "scanPackageTracedLI",
-                "commitPackagesLocked"
-        };
-
-        for (String clsName : targetClasses) {
-            try {
-                Class<?> cls = Class.forName(clsName, false, lpparam.classLoader);
-                for (String mName : targetMethods) {
-                    try {
-                        XposedBridge.hookAllMethods(cls, mName, deepInstallHook);
-                    } catch (Throwable ignored) {}
-                }
-            } catch (Throwable ignored) {}
-        }
     }
 
-    private static void checkSessionObject(Object session, XC_MethodHook.MethodHookParam param) {
+    private static void checkSessionSafe(Object session, XC_MethodHook.MethodHookParam param) {
         if (session == null) return;
+
         String pkg = getStringField(session, "mPackageName");
         if (isBlocked(pkg)) {
-            param.setThrowable(new SecurityException("Blocked package: " + pkg));
+            param.setThrowable(new SecurityException("Installation blocked by system policy"));
             return;
         }
+
         Object params = getObjectField(session, "params");
         if (params != null) {
             String appPkg = getStringField(params, "appPackageName");
             if (isBlocked(appPkg)) {
-                param.setThrowable(new SecurityException("Blocked package: " + appPkg));
+                param.setThrowable(new SecurityException("Installation blocked by system policy"));
                 return;
             }
         }
+
         Object stageDir = getObjectField(session, "stageDir");
-        if (stageDir instanceof File) {
-            if (checkApkDir((File) stageDir)) {
-                param.setThrowable(new SecurityException("Blocked APK in stageDir"));
+        Object ctxObj = getObjectField(session, "mContext");
+        if (stageDir instanceof File && ctxObj instanceof Context) {
+            File dir = (File) stageDir;
+            PackageManager pm = ((Context) ctxObj).getPackageManager();
+            if (pm != null && dir.exists() && dir.isDirectory()) {
+                File[] files = dir.listFiles();
+                if (files != null) {
+                    for (File f : files) {
+                        if (f.getName().endsWith(".apk")) {
+                            PackageInfo info = pm.getPackageArchiveInfo(f.getAbsolutePath(), 0);
+                            if (info != null && isBlocked(info.packageName)) {
+                                param.setThrowable(new SecurityException("Installation blocked by system policy"));
+                                return;
+                            }
+                        }
+                    }
+                }
             }
         }
-    }
-
-    private static boolean containsBlockedInfo(Object obj) {
-        if (obj == null) return false;
-        String str = obj.toString();
-        for (String blocked : BLOCKED_PKGS) {
-            if (str.contains(blocked)) return true;
-        }
-        String pkg = getStringField(obj, "packageName");
-        if (isBlocked(pkg)) return true;
-        String mPkg = getStringField(obj, "mPackageName");
-        if (isBlocked(mPkg)) return true;
-
-        Object parsedPkg = getObjectField(obj, "parsedPackage");
-        if (parsedPkg != null) {
-            try {
-                Method getPkgName = parsedPkg.getClass().getMethod("getPackageName");
-                Object res = getPkgName.invoke(parsedPkg);
-                if (res instanceof String && isBlocked((String) res)) return true;
-            } catch (Throwable ignored) {}
-        }
-
-        Object stageDir = getObjectField(obj, "stageDir");
-        if (stageDir instanceof File && checkApkDir((File) stageDir)) return true;
-
-        return false;
-    }
-
-    private static boolean checkApkDir(File dir) {
-        if (dir == null || !dir.exists() || !dir.isDirectory()) return false;
-        File[] files = dir.listFiles();
-        if (files == null) return false;
-        for (File f : files) {
-            String name = f.getName().toLowerCase();
-            if (name.contains("duckdetector") || name.contains("nativecheck")) return true;
-        }
-        return false;
     }
 
     private static boolean isBlocked(String pkg) {
