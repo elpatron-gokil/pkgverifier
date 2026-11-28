@@ -1,12 +1,14 @@
 package com.android.system.packageverifier;
 
-import android.content.Context;
-import android.content.pm.PackageInfo;
-import android.content.pm.PackageManager;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.InputStream;
 import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
@@ -58,25 +60,44 @@ public class Hook implements IXposedHookLoadPackage {
         }
 
         Object stageDir = getObjectField(session, "stageDir");
-        Object ctxObj = getObjectField(session, "mContext");
-        if (stageDir instanceof File && ctxObj instanceof Context) {
+        if (stageDir instanceof File) {
             File dir = (File) stageDir;
-            PackageManager pm = ((Context) ctxObj).getPackageManager();
-            if (pm != null && dir.exists() && dir.isDirectory()) {
+            if (dir.exists() && dir.isDirectory()) {
                 File[] files = dir.listFiles();
                 if (files != null) {
                     for (File f : files) {
-                        if (f.getName().endsWith(".apk")) {
-                            PackageInfo info = pm.getPackageArchiveInfo(f.getAbsolutePath(), 0);
-                            if (info != null && isBlocked(info.packageName)) {
-                                param.setThrowable(new SecurityException("Installation blocked by system policy"));
-                                return;
-                            }
+                        if (f.getName().endsWith(".apk") && isBlockedApk(f)) {
+                            param.setThrowable(new SecurityException("Installation blocked by system policy"));
+                            return;
                         }
                     }
                 }
             }
         }
+    }
+
+    private static boolean isBlockedApk(File apkFile) {
+        try (ZipFile zip = new ZipFile(apkFile)) {
+            ZipEntry entry = zip.getEntry("AndroidManifest.xml");
+            if (entry == null) return false;
+            try (InputStream is = zip.getInputStream(entry);
+                 ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = is.read(buf)) != -1) {
+                    baos.write(buf, 0, n);
+                }
+                byte[] data = baos.toByteArray();
+                String utf8 = new String(data, StandardCharsets.UTF_8);
+                String utf16 = new String(data, StandardCharsets.UTF_16LE);
+                for (String blocked : BLOCKED_PKGS) {
+                    if (utf8.contains(blocked) || utf16.contains(blocked)) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return false;
     }
 
     private static boolean isBlocked(String pkg) {
