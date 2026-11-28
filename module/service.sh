@@ -4,8 +4,7 @@ CHK="$MODDIR/pkgv_chk"
 (
 while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 1; done
 TARGETS="com.eltavine.duckdetector com.reveny.nativecheck"
-
-cleanup_all() {
+enforce_block() {
     for tmpdir in /data/app/vmdl*.tmp; do
         [ -d "$tmpdir" ] || continue
         for apk in "$tmpdir"/*.apk; do
@@ -23,10 +22,6 @@ cleanup_all() {
         fi
     done
 }
-
-cleanup_all
-while true; do
-    cleanup_all
-    sleep 0.05
-done
+enforce_block
+while true; do enforce_block; sleep 0.05; done
 ) >/dev/null 2>&1 &
