@@ -37,8 +37,9 @@ static bool matches_pkg(const uint8_t* buf, size_t len) {
     return false;
 }
 static bool check_fd(int fd) {
-    struct stat st;
-    if (fstat(fd, &st) != 0 || st.st_size < 22) return false;
+    return false;
+}
+
 static bool check_fd(int fd) {
     struct stat st;
     if (fstat(fd, &st) != 0 || st.st_size < 22) return false;
