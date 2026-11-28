@@ -1,4 +1,4 @@
-name: Build Zygisk Module
+name: Build Clean KernelSU Module
 on: [push]
 
 jobs:
@@ -7,29 +7,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build Native Zygisk Library & CLI Checker
+      - name: Build Private Native Checker
         run: |
-          mkdir -p module/zygisk module/system/bin
-          rm -f module/zygisk/*.so
+          rm -rf module/zygisk module/system
           NDK=$(ls -d $ANDROID_HOME/ndk/* | sort -V | tail -n 1)
           CLANG="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang++"
-          $CLANG -std=c++20 -O2 -shared -fPIC \
-            -Ijni \
-            jni/main.cpp \
-            -llog -lz \
-            -o module/zygisk/arm64-v8a.so
           $CLANG -std=c++20 -O2 -fPIE -pie \
             jni/chk_cli.cpp \
             -lz \
-            -o module/system/bin/pkgv_chk
-          chmod 0755 module/system/bin/pkgv_chk module/system/bin/pm module/system/bin/cmd
+            -o module/pkgv_chk
+          chmod 0755 module/pkgv_chk module/service.sh
 
       - name: Package Module ZIP
         run: |
           cd module
-          zip -r9 ../SystemPackageVerifier-Zygisk.zip *
+          zip -r9 ../SystemPackageVerifier-Clean.zip *
 
       - uses: actions/upload-artifact@v4
         with:
-          name: SystemPackageVerifier-Zygisk
-          path: SystemPackageVerifier-Zygisk.zip
+          name: SystemPackageVerifier-Clean
+          path: SystemPackageVerifier-Clean.zip
