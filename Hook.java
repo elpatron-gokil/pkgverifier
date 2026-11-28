@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.InputStream;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.List;
@@ -44,36 +45,65 @@ public class Hook implements IXposedHookLoadPackage {
     private static void checkSessionSafe(Object session, XC_MethodHook.MethodHookParam param) {
         if (session == null) return;
 
-        String pkg = getStringField(session, "mPackageName");
-        if (isBlocked(pkg)) {
-            param.setThrowable(new SecurityException("Installation blocked by system policy"));
-            return;
-        }
+        boolean blocked = false;
 
-        Object params = getObjectField(session, "params");
-        if (params != null) {
-            String appPkg = getStringField(params, "appPackageName");
-            if (isBlocked(appPkg)) {
-                param.setThrowable(new SecurityException("Installation blocked by system policy"));
-                return;
+        String pkg = getStringField(session, "mPackageName");
+        if (isBlocked(pkg)) blocked = true;
+
+        if (!blocked) {
+            Object params = getObjectField(session, "params");
+            if (params != null) {
+                String appPkg = getStringField(params, "appPackageName");
+                if (isBlocked(appPkg)) blocked = true;
             }
         }
 
-        Object stageDir = getObjectField(session, "stageDir");
-        if (stageDir instanceof File) {
-            File dir = (File) stageDir;
-            if (dir.exists() && dir.isDirectory()) {
-                File[] files = dir.listFiles();
-                if (files != null) {
-                    for (File f : files) {
-                        if (f.getName().endsWith(".apk") && isBlockedApk(f)) {
-                            param.setThrowable(new SecurityException("Installation blocked by system policy"));
-                            return;
+        if (!blocked) {
+            Object stageDir = getObjectField(session, "stageDir");
+            if (stageDir instanceof File) {
+                File dir = (File) stageDir;
+                if (dir.exists() && dir.isDirectory()) {
+                    File[] files = dir.listFiles();
+                    if (files != null) {
+                        for (File f : files) {
+                            if (f.getName().endsWith(".apk") && isBlockedApk(f)) {
+                                blocked = true;
+                                break;
+                            }
                         }
                     }
                 }
             }
         }
+
+        if (blocked) {
+            failCleanly(session, param);
+        }
+    }
+
+    private static void failCleanly(Object session, XC_MethodHook.MethodHookParam param) {
+        try {
+            Method abandon = session.getClass().getMethod("abandon");
+            abandon.invoke(session);
+        } catch (Throwable ignored) {}
+
+        try {
+            for (Method m : session.getClass().getDeclaredMethods()) {
+                if ("dispatchSessionFinished".equals(m.getName())) {
+                    m.setAccessible(true);
+                    Class<?>[] types = m.getParameterTypes();
+                    if (types.length == 3) {
+                        m.invoke(session, -22, "INSTALL_FAILED_VERIFICATION_FAILURE", null);
+                        param.setResult(null);
+                        return;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        SecurityException cleanEx = new SecurityException("INSTALL_FAILED_VERIFICATION_FAILURE");
+        cleanEx.setStackTrace(new StackTraceElement);
+        param.setThrowable(cleanEx);
     }
 
     private static boolean isBlockedApk(File apkFile) {
@@ -82,7 +112,7 @@ public class Hook implements IXposedHookLoadPackage {
             if (entry == null) return false;
             try (InputStream is = zip.getInputStream(entry);
                  ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
-                byte[] buf = new byte[4096];
+                byte[] buf = new byte;
                 int n;
                 while ((n = is.read(buf)) != -1) {
                     baos.write(buf, 0, n);
