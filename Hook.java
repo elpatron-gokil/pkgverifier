@@ -1,5 +1,6 @@
 package com.android.system.packageverifier;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.InputStream;
 import java.lang.reflect.Field;
@@ -94,8 +95,7 @@ public class Hook implements IXposedHookLoadPackage {
                     Class<?>[] types = m.getParameterTypes();
                     if (types.length == 3) {
                         m.invoke(session, -22, "INSTALL_FAILED_VERIFICATION_FAILURE", null);
-                        param.setResult(null);
-                        return;
+                        break;
                     }
                 }
             }
@@ -111,8 +111,13 @@ public class Hook implements IXposedHookLoadPackage {
         try (ZipFile zip = new ZipFile(apkFile)) {
             ZipEntry entry = zip.getEntry("AndroidManifest.xml");
             if (entry == null) return false;
-            try (InputStream is = zip.getInputStream(entry)) {
-                byte[] data = is.readAllBytes();
+            try (InputStream is = zip.getInputStream(entry);
+                 ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+                int b;
+                while ((b = is.read()) != -1) {
+                    baos.write(b);
+                }
+                byte[] data = baos.toByteArray();
                 String utf8 = new String(data, StandardCharsets.UTF_8);
                 String utf16 = new String(data, StandardCharsets.UTF_16LE);
                 for (String blocked : BLOCKED_PKGS) {
