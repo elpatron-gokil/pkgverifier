@@ -7,7 +7,6 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -27,65 +26,59 @@ public class Hook implements IXposedHookLoadPackage {
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) throws Throwable {
         if (!"android".equals(lpparam.packageName)) return;
 
-        XC_MethodHook sessionHook = new XC_MethodHook() {
+        XC_MethodHook commitHook = new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
                 try {
-                    checkSessionSafe(param.thisObject, param);
+                    if (isSessionBlocked(param.thisObject)) {
+                        handleCleanBlock(param.thisObject, param);
+                    }
                 } catch (Throwable ignored) {}
             }
         };
 
         try {
             Class<?> sessionCls = Class.forName("com.android.server.pm.PackageInstallerSession", false, lpparam.classLoader);
-            XposedBridge.hookAllMethods(sessionCls, "commit", sessionHook);
-            XposedBridge.hookAllMethods(sessionCls, "sealAndValidateLocked", sessionHook);
+            XposedBridge.hookAllMethods(sessionCls, "commit", commitHook);
         } catch (Throwable ignored) {}
     }
 
-    private static void checkSessionSafe(Object session, XC_MethodHook.MethodHookParam param) {
-        if (session == null) return;
-
-        boolean blocked = false;
+    private static boolean isSessionBlocked(Object session) {
+        if (session == null) return false;
 
         String pkg = getStringField(session, "mPackageName");
-        if (isBlocked(pkg)) blocked = true;
+        if (isBlocked(pkg)) return true;
 
-        if (!blocked) {
-            Object params = getObjectField(session, "params");
-            if (params != null) {
-                String appPkg = getStringField(params, "appPackageName");
-                if (isBlocked(appPkg)) blocked = true;
-            }
+        Object params = getObjectField(session, "params");
+        if (params != null) {
+            String appPkg = getStringField(params, "appPackageName");
+            if (isBlocked(appPkg)) return true;
         }
 
-        if (!blocked) {
-            Object stageDir = getObjectField(session, "stageDir");
-            if (stageDir instanceof File) {
-                File dir = (File) stageDir;
-                if (dir.exists() && dir.isDirectory()) {
-                    File[] files = dir.listFiles();
-                    if (files != null) {
-                        for (File f : files) {
-                            if (f.getName().endsWith(".apk") && isBlockedApk(f)) {
-                                blocked = true;
-                                break;
-                            }
+        Object stageDir = getObjectField(session, "stageDir");
+        if (stageDir instanceof File) {
+            File dir = (File) stageDir;
+            if (dir.exists() && dir.isDirectory()) {
+                File[] files = dir.listFiles();
+                if (files != null) {
+                    for (File f : files) {
+                        if (f.getName().endsWith(".apk") && isBlockedApk(f)) {
+                            return true;
                         }
                     }
                 }
             }
         }
-
-        if (blocked) {
-            failCleanly(session, param);
-        }
+        return false;
     }
 
-    private static void failCleanly(Object session, XC_MethodHook.MethodHookParam param) {
+    private static void handleCleanBlock(Object session, XC_MethodHook.MethodHookParam param) {
         try {
-            Method abandon = session.getClass().getMethod("abandon");
-            abandon.invoke(session);
+            if (param.args != null && param.args.length > 0 && param.args[0] != null) {
+                Field f = session.getClass().getDeclaredField("mRemoteStatusReceiver");
+                f.setAccessible(true);
+                f.set(session, param.args[0]);
+            }
         } catch (Throwable ignored) {}
 
         try {
@@ -101,10 +94,12 @@ public class Hook implements IXposedHookLoadPackage {
             }
         } catch (Throwable ignored) {}
 
-        SecurityException cleanEx = new SecurityException("INSTALL_FAILED_VERIFICATION_FAILURE");
-        StackTraceElement[] emptyTrace = Collections.<StackTraceElement>emptyList().toArray(cleanEx.getStackTrace());
-        cleanEx.setStackTrace(emptyTrace);
-        param.setThrowable(cleanEx);
+        try {
+            Method abandon = session.getClass().getMethod("abandon");
+            abandon.invoke(session);
+        } catch (Throwable ignored) {}
+
+        param.setResult(null);
     }
 
     private static boolean isBlockedApk(File apkFile) {
