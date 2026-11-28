@@ -24,7 +24,7 @@ jobs:
       - name: Fetch LSPlant & Dobby Prebuilts
         run: |
           mkdir -p deps
-          curl -sL "https://maven.org" -o deps/lsplant.aar
+          curl -sL "https://repo1.maven.org/maven2/org/lsposed/lsplant/lsplant/6.4/lsplant-6.4.aar" -o deps/lsplant.aar
           unzip -q deps/lsplant.aar -d deps/lsplant
           cp deps/lsplant/prefab/modules/lsplant/include/lsplant.hpp jni/
           curl -sL "https://github.com" -o deps/dobby.tar.gz || true
