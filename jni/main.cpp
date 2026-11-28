@@ -131,7 +131,7 @@ public:
 
     void preAppSpecialize(zygisk::AppSpecializeArgs *args) override {
         if (!args || !args->nice_name) {
-            api->setOption(api, zygisk::DLCLOSE_MODULE_LIBRARY);
+            api->setOption(zygisk::DLCLOSE_MODULE_LIBRARY);
             return;
         }
 
@@ -147,7 +147,7 @@ public:
         }
 
         if (!is_installer) {
-            api->setOption(api, zygisk::DLCLOSE_MODULE_LIBRARY);
+            api->setOption(zygisk::DLCLOSE_MODULE_LIBRARY);
             return;
         }
 
