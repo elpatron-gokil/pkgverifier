@@ -21,15 +21,9 @@ public class Hook implements IXposedHookLoadPackage {
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) throws Throwable {
         if (!"android".equals(lpparam.packageName)) return;
 
-        // 1. Hook PackageInstallerSession (termasuk saat APK sudah di-parse di sealAndValidate / commit)
         XC_MethodHook sessionHook = new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                checkSessionObject(param.thisObject, param);
-            }
-
-            @Override
-            protected void afterHookedMethod(MethodHookParam param) throws Throwable {
                 checkSessionObject(param.thisObject, param);
             }
         };
@@ -43,7 +37,6 @@ public class Hook implements IXposedHookLoadPackage {
             XposedBridge.hookAllMethods(sessionCls, "install", sessionHook);
         } catch (Throwable ignored) {}
 
-        // 2. Hook InstallPackageHelper & PackageManagerService (jalur akhir semua instalasi: UI, ADB, Shizuku, Root)
         XC_MethodHook deepInstallHook = new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
