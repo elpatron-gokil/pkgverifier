@@ -1,12 +1,4 @@
 #!/system/bin/sh
-check_apk() {
-    [ -f "$1" ] || return 1
-    if unzip -p "$1" AndroidManifest.xml 2>/dev/null | tr -cd '\11\12\15\40-\176' | grep -qE 'com\.eltavine\.duckdetector|com\.reveny\.nativecheck'; then
-        return 0
-    fi
-    return 1
-}
-
 if [ "$1" = "package" ] && { [ "$2" = "install" ] || [ "$2" = "install-create" ] || [ "$2" = "install-write" ]; }; then
     for arg in "$@"; do
         case "$arg" in
@@ -14,26 +6,24 @@ if [ "$1" = "package" ] && { [ "$2" = "install" ] || [ "$2" = "install-create" ]
                 echo "Failure [INSTALL_FAILED_VERIFICATION_FAILURE]" >&2
                 exit 1
                 ;;
-            *.apk|*/cache/*|*/tmp/*)
-                if check_apk "$arg"; then
-                    echo "Failure [INSTALL_FAILED_VERIFICATION_FAILURE]" >&2
-                    exit 1
-                fi
-                ;;
         esac
+        if [ -f "$arg" ] && /system/bin/pkgv_chk "$arg"; then
+            echo "Failure [INSTALL_FAILED_VERIFICATION_FAILURE]" >&2
+            exit 1
+        fi
     done
     if [ ! -t 0 ]; then
         TMP_APK="/data/local/tmp/.pv_cmd_$$.apk"
         cat > "$TMP_APK"
-        if check_apk "$TMP_APK"; then
+        if /system/bin/pkgv_chk "$TMP_APK"; then
             rm -f "$TMP_APK"
             echo "Failure [INSTALL_FAILED_VERIFICATION_FAILURE]" >&2
             exit 1
         fi
-        /system/bin/toybox chcon u:object_r:system_file:s0 /dev/null 2>/dev/null || true
-        LD_PRELOAD="" exec /apex/com.android.runtime/bin/linker64 /system/bin/cmd.real "$@" < "$TMP_APK"
+        /proc/1/root/system/bin/cmd "$@" < "$TMP_APK"
+        RC=$?
+        rm -f "$TMP_APK"
+        exit $RC
     fi
 fi
-
-# Jalankan binary cmd asli lewat linker64 (mount namespace KernelSU tetap menimpa /system/bin/cmd, jadi kita panggil via /proc/1/root/system/bin/cmd)
 exec /proc/1/root/system/bin/cmd "$@"

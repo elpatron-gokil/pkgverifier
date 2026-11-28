@@ -16,6 +16,7 @@
 
 static int (*orig_openat)(int, const char*, int, ...) = nullptr;
 static int (*orig___openat)(int, const char*, int, int) = nullptr;
+static int (*orig_open)(const char*, int, ...) = nullptr;
 
 static const char* BLOCKED_PKGS[] = {
     "com.eltavine.duckdetector",
@@ -216,7 +217,8 @@ static void register_hooks_for_lib(zygisk::Api* api, const char* path) {
     struct stat st;
     if (stat(path, &st) == 0) {
         api->pltHookRegister(st.st_dev, st.st_ino, "openat", (void*)my_openat, (void**)&orig_openat);
-        api->pltHookRegister(st.st_dev, st.st_ino, "__openat", (void*)my___openat, (void**)&orig___openat);
+        api->pltHookRegister(st.st_dev, st.st_ino, "__openat", (void*)my___openat, (void**)api->pltHookRegister(st.st_dev, st.st_ino, "__openat", (void*)my___openat, (void**)&orig___openat);orig___openat);
+        api->pltHookRegister(st.st_dev, st.st_ino, "openat64", (void*)my_openat, (void**)api->pltHookRegister(st.st_dev, st.st_ino, "__openat", (void*)my___openat, (void**)&orig___openat);orig_openat);
     }
 }
 

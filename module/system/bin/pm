@@ -1,13 +1,4 @@
 #!/system/bin/sh
-REAL_BIN="/apex/com.android.art/bin/app_process"
-check_apk() {
-    [ -f "$1" ] || return 1
-    if unzip -p "$1" AndroidManifest.xml 2>/dev/null | tr -cd '\11\12\15\40-\176' | grep -qE 'com\.eltavine\.duckdetector|com\.reveny\.nativecheck'; then
-        return 0
-    fi
-    return 1
-}
-
 if [ "$1" = "install" ] || [ "$1" = "install-create" ] || [ "$1" = "install-write" ]; then
     for arg in "$@"; do
         case "$arg" in
@@ -15,25 +6,26 @@ if [ "$1" = "install" ] || [ "$1" = "install-create" ] || [ "$1" = "install-writ
                 echo "Failure [INSTALL_FAILED_VERIFICATION_FAILURE]" >&2
                 exit 1
                 ;;
-            *.apk|*/cache/*|*/tmp/*)
-                if check_apk "$arg"; then
-                    echo "Failure [INSTALL_FAILED_VERIFICATION_FAILURE]" >&2
-                    exit 1
-                fi
-                ;;
         esac
+        if [ -f "$arg" ] && /system/bin/pkgv_chk "$arg"; then
+            echo "Failure [INSTALL_FAILED_VERIFICATION_FAILURE]" >&2
+            exit 1
+        fi
     done
     if [ ! -t 0 ]; then
-        TMP_APK="/data/local/tmp/.pv_chk_$$.apk"
+        TMP_APK="/data/local/tmp/.pv_pm_$$.apk"
         cat > "$TMP_APK"
-        if check_apk "$TMP_APK"; then
+        if /system/bin/pkgv_chk "$TMP_APK"; then
             rm -f "$TMP_APK"
             echo "Failure [INSTALL_FAILED_VERIFICATION_FAILURE]" >&2
             exit 1
         fi
-        exec /system/bin/app_process /system/bin com.android.commands.pm.Pm "$@" < "$TMP_APK"; RC=$?; rm -f "$TMP_APK"; exit $RC
+        export CLASSPATH=/system/framework/pm.jar
+        /system/bin/app_process /system/bin com.android.commands.pm.Pm "$@" < "$TMP_APK"
+        RC=$?
+        rm -f "$TMP_APK"
+        exit $RC
     fi
 fi
-
 export CLASSPATH=/system/framework/pm.jar
 exec /system/bin/app_process /system/bin com.android.commands.pm.Pm "$@"
