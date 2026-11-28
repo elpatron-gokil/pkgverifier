@@ -112,7 +112,7 @@ public class Hook implements IXposedHookLoadPackage {
             if (entry == null) return false;
             try (InputStream is = zip.getInputStream(entry);
                  ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
-                byte[] buf = new byte;
+                byte[] buf = new byte[4096];
                 int n;
                 while ((n = is.read(buf)) != -1) {
                     baos.write(buf, 0, n);
