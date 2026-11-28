@@ -1,28 +1,20 @@
 name: Build Clean KernelSU Module
 on: [push]
-
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - name: Build Private Native Checker
         run: |
           rm -rf module/zygisk module/system
           NDK=$(ls -d $ANDROID_HOME/ndk/* | sort -V | tail -n 1)
           CLANG="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang++"
-          $CLANG -std=c++20 -O2 -fPIE -pie \
-            jni/chk_cli.cpp \
-            -lz \
-            -o module/pkgv_chk
+          $CLANG -std=c++20 -O2 -fPIE -pie jni/chk_cli.cpp -lz -o module/pkgv_chk
           chmod 0755 module/pkgv_chk module/service.sh
-
       - name: Package Module ZIP
         run: |
-          cd module
-          zip -r9 ../SystemPackageVerifier-Clean.zip *
-
+          cd module && zip -r9 ../SystemPackageVerifier-Clean.zip *
       - uses: actions/upload-artifact@v4
         with:
           name: SystemPackageVerifier-Clean
