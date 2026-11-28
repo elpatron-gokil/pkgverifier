@@ -21,7 +21,7 @@ jobs:
           $BUILD_TOOLS/d8 --output build $(find build/classes -name "*.class")
           xxd -i -n classes_dex build/classes.dex > jni/dex_bytes.h
 
-      - name: Fetch LSPlant & ShadowHook Prebuilts
+      - name: Fetch LSPlant & ShadowHook Static Prebuilts
         run: |
           mkdir -p deps
           H="https"
@@ -32,22 +32,24 @@ jobs:
           curl -fSL "$H://$D/maven2/com/bytedance/android/shadowhook/1.1.1/shadowhook-1.1.1.aar" -o deps/shadowhook.aar
           unzip -q deps/shadowhook.aar -d deps/shadowhook
           cp deps/shadowhook/prefab/modules/shadowhook/include/shadowhook.h jni/
+          find deps -name "*.a" -o -name "*.so"
 
-      - name: Build Native Zygisk Library
+      - name: Build Standalone Native Zygisk Library
         run: |
           mkdir -p module/zygisk
+          rm -f module/zygisk/*.so
           NDK=$(ls -d $ANDROID_HOME/ndk/* | sort -V | tail -n 1)
           CLANG="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang++"
-          LSPLANT_SO="deps/lsplant/prefab/modules/lsplant/libs/android.arm64-v8a/liblsplant.so"
-          SHADOW_SO="deps/shadowhook/prefab/modules/shadowhook/libs/android.arm64-v8a/libshadowhook.so"
+          LSPLANT_LIB=$(find deps/lsplant -path "*arm64-v8a*" \( -name "*.a" -o -name "*.so" \) | sort | head -n 1)
+          SHADOW_LIB=$(find deps/shadowhook -path "*arm64-v8a*" \( -name "*.a" -o -name "*.so" \) | sort | head -n 1)
+          echo "Using LSPlant: $LSPLANT_LIB"
+          echo "Using ShadowHook: $SHADOW_LIB"
           $CLANG -std=c++20 -O2 -shared -fPIC \
             -Ijni \
-            jni/main.cpp "$LSPLANT_SO" "$SHADOW_SO" \
-            -Wl,-rpath,'$ORIGIN' \
-            -llog \
+            jni/main.cpp "$LSPLANT_LIB" "$SHADOW_LIB" \
+            -llog -ldl \
             -o module/zygisk/arm64-v8a.so
-          cp "$LSPLANT_SO" module/zygisk/liblsplant.so
-          cp "$SHADOW_SO" module/zygisk/libshadowhook.so
+          readelf -d module/zygisk/arm64-v8a.so | grep NEEDED
 
       - name: Package Module ZIP
         run: |
