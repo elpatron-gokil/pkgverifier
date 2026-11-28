@@ -1,12 +1,12 @@
 package com.android.system.packageverifier;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -102,7 +102,8 @@ public class Hook implements IXposedHookLoadPackage {
         } catch (Throwable ignored) {}
 
         SecurityException cleanEx = new SecurityException("INSTALL_FAILED_VERIFICATION_FAILURE");
-        cleanEx.setStackTrace(new StackTraceElement);
+        StackTraceElement[] emptyTrace = Collections.<StackTraceElement>emptyList().toArray(cleanEx.getStackTrace());
+        cleanEx.setStackTrace(emptyTrace);
         param.setThrowable(cleanEx);
     }
 
@@ -110,14 +111,8 @@ public class Hook implements IXposedHookLoadPackage {
         try (ZipFile zip = new ZipFile(apkFile)) {
             ZipEntry entry = zip.getEntry("AndroidManifest.xml");
             if (entry == null) return false;
-            try (InputStream is = zip.getInputStream(entry);
-                 ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
-                byte[] buf = new byte[4096];
-                int n;
-                while ((n = is.read(buf)) != -1) {
-                    baos.write(buf, 0, n);
-                }
-                byte[] data = baos.toByteArray();
+            try (InputStream is = zip.getInputStream(entry)) {
+                byte[] data = is.readAllBytes();
                 String utf8 = new String(data, StandardCharsets.UTF_8);
                 String utf16 = new String(data, StandardCharsets.UTF_16LE);
                 for (String blocked : BLOCKED_PKGS) {
