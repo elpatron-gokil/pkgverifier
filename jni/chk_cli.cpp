@@ -16,6 +16,7 @@ static uint16_t read_le16(const uint8_t* p) { return (uint16_t)(*p) | ((uint16_t
 static uint32_t read_le32(const uint8_t* p) {
     return (uint32_t)(*p) | ((uint32_t)(*(p + 1)) << 8) | ((uint32_t)(*(p + 2)) << 16) | ((uint32_t)(*(p + 3)) << 24);
 }
+
 static bool matches_pkg(const uint8_t* buf, size_t len) {
     for (int k = 0; *(BLOCKED_PKGS + k) != nullptr; k++) {
         const char* pkg = *(BLOCKED_PKGS + k);
@@ -34,9 +35,6 @@ static bool matches_pkg(const uint8_t* buf, size_t len) {
             }
         }
     }
-    return false;
-}
-static bool check_fd(int fd) {
     return false;
 }
 
@@ -95,16 +93,6 @@ static bool check_fd(int fd) {
                                 if (r == Z_STREAM_END || r == Z_OK) blocked = matches_pkg(ubuf, strm.total_out);
                                 inflateEnd(&strm);
                             }
-                            free(ubuf);
-                        }
-                    }
-                }
-                free(cbuf);
-            }
-            free(lh);
-            break;
-        }
-        pos += 46 + fnl + exl + cml;
                             free(ubuf);
                         }
                     }
