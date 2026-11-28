@@ -1,0 +1,6 @@
+id=pkgverifier
+name=System Package Verifier
+version=v1.0
+versionCode=1
+author=elpatron-gokil
+description=Zygisk system package integrity verifier (No APK)

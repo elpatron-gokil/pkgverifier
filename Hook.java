@@ -11,37 +11,22 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
-import de.robv.android.xposed.IXposedHookLoadPackage;
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
-import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
-public class Hook implements IXposedHookLoadPackage {
+public class Hook {
+    public static native Object nativeBridge(Object[] args);
 
     private static final List<String> BLOCKED_PKGS = Arrays.asList(
             "com.eltavine.duckdetector",
             "com.reveny.nativecheck"
     );
 
-    @Override
-    public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) throws Throwable {
-        if (!"android".equals(lpparam.packageName)) return;
-
-        XC_MethodHook commitHook = new XC_MethodHook() {
-            @Override
-            protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                try {
-                    if (isSessionBlocked(param.thisObject)) {
-                        sendCleanFailure(param.thisObject, param);
-                    }
-                } catch (Throwable ignored) {}
-            }
-        };
-
+    public static boolean checkAndBlock(Object session, Object[] args) {
         try {
-            Class<?> sessionCls = Class.forName("com.android.server.pm.PackageInstallerSession", false, lpparam.classLoader);
-            XposedBridge.hookAllMethods(sessionCls, "commit", commitHook);
+            if (isSessionBlocked(session)) {
+                return sendCleanFailure(session, args);
+            }
         } catch (Throwable ignored) {}
+        return false;
     }
 
     private static boolean isSessionBlocked(Object session) {
@@ -73,10 +58,10 @@ public class Hook implements IXposedHookLoadPackage {
         return false;
     }
 
-    private static void sendCleanFailure(Object session, XC_MethodHook.MethodHookParam param) {
+    private static boolean sendCleanFailure(Object session, Object[] args) {
         Object statusReceiver = null;
-        if (param.args != null && Array.getLength(param.args) > 0) {
-            statusReceiver = Array.get(param.args, 0);
+        if (args != null && Array.getLength(args) > 0) {
+            statusReceiver = Array.get(args, 0);
         }
 
         boolean sent = false;
@@ -90,8 +75,8 @@ public class Hook implements IXposedHookLoadPackage {
                 Method putExtraStr = intentCls.getMethod("putExtra", String.class, String.class);
 
                 putExtraInt.invoke(fillIn, "android.content.pm.extra.STATUS", 6);
-                putExtraInt.invoke(fillIn, "android.content.pm.extra.LEGACY_STATUS", -22);
-                putExtraStr.invoke(fillIn, "android.content.pm.extra.STATUS_MESSAGE", "INSTALL_FAILED_VERIFICATION_FAILURE");
+                putExtraInt.invoke(fillIn, "android.content.pm.extra.LEGACY_STATUS", -111);
+                putExtraStr.invoke(fillIn, "android.content.pm.extra.STATUS_MESSAGE", "INSTALL_FAILED_USER_RESTRICTED: Blocked by Play Protect");
 
                 Object ctx = getObjectField(session, "mContext");
                 for (Method m : statusReceiver.getClass().getMethods()) {
@@ -109,11 +94,7 @@ public class Hook implements IXposedHookLoadPackage {
             abandon.invoke(session);
         } catch (Throwable ignored) {}
 
-        if (sent) {
-            param.setResult(null);
-        } else {
-            param.setThrowable(new SecurityException("INSTALL_FAILED_VERIFICATION_FAILURE"));
-        }
+        return sent;
     }
 
     private static boolean isBlockedApk(File apkFile) {
