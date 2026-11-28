@@ -7,33 +7,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
-        with:
-          java-version: '17'
-          distribution: 'temurin'
-
-      - name: Compile Java to DEX Header
-        run: |
-          mkdir -p build/src/com/android/system/packageverifier
-          cp Hook.java build/src/com/android/system/packageverifier/
-          BUILD_TOOLS=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)
-          javac --release 8 -d build/classes build/src/com/android/system/packageverifier/Hook.java
-          $BUILD_TOOLS/d8 --output build $(find build/classes -name "*.class")
-          xxd -i -n classes_dex build/classes.dex > jni/dex_bytes.h
-
-      - name: Fetch LSPlant & ShadowHook Prebuilts
+      - name: Fetch ShadowHook Prebuilt
         run: |
           mkdir -p deps
           H="https"
           D="repo1.maven.org"
-          curl -fSL "$H://$D/maven2/org/lsposed/lsplant/lsplant/6.4/lsplant-6.4.aar" -o deps/lsplant.aar
-          unzip -q deps/lsplant.aar -d deps/lsplant
-          cp deps/lsplant/prefab/modules/lsplant/include/lsplant.hpp jni/
           curl -fSL "$H://$D/maven2/com/bytedance/android/shadowhook/1.1.1/shadowhook-1.1.1.aar" -o deps/shadowhook.aar
           unzip -q deps/shadowhook.aar -d deps/shadowhook
-          cp deps/shadowhook/prefab/modules/shadowhook/include/shadowhook.h jni/
 
-      - name: Build Standalone Native Zygisk Library
+      - name: Build Native Zygisk Library
         run: |
           mkdir -p module/zygisk
           rm -f module/zygisk/*.so
@@ -45,11 +27,9 @@ jobs:
             jni/main.cpp \
             -llog -ldl \
             -o module/zygisk/arm64-v8a.so
-          cp deps/lsplant/prefab/modules/lsplant/libs/android.arm64-v8a/liblsplant.so module/zygisk/
           cp deps/shadowhook/prefab/modules/shadowhook/libs/android.arm64-v8a/libshadowhook.so module/zygisk/
-          LIBCPP=$(find "$NDK" -path "*aarch64-linux-android*" -name "libc++_shared.so" | head -n 1)
-          cp "$LIBCPP" module/zygisk/
           readelf -d module/zygisk/arm64-v8a.so | grep NEEDED
+          readelf -d module/zygisk/libshadowhook.so | grep NEEDED
 
       - name: Package Module ZIP
         run: |
