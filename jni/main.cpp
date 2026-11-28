@@ -134,7 +134,7 @@ public:
     }
 
     void preAppSpecialize(zygisk::AppSpecializeArgs *args) override {
-        api->setOption(zygisk::DLCLOSE_MODULE_LIBRARY, true);
+        api->setOption(api, zygisk::DLCLOSE_MODULE_LIBRARY);
     }
 
     void postServerSpecialize(const zygisk::ServerSpecializeArgs *args) override {
