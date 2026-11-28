@@ -6,7 +6,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstdarg>
+#include <cstdint>
 #include <sys/stat.h>
+#include <zlib.h>
 #include <android/log.h>
 #include "zygisk.hpp"
 
@@ -20,16 +22,33 @@ static const char* BLOCKED_PKGS[] = {
     nullptr
 };
 
-static bool buffer_contains_utf16le(const unsigned char* buf, size_t len, const char* ascii) {
+static uint16_t read_le16(const uint8_t* p) {
+    return (uint16_t)(*p) | ((uint16_t)(*(p + 1)) << 8);
+}
+
+static uint32_t read_le32(const uint8_t* p) {
+    return (uint32_t)(*p) |
+           ((uint32_t)(*(p + 1)) << 8) |
+           ((uint32_t)(*(p + 2)) << 16) |
+           ((uint32_t)(*(p + 3)) << 24);
+}
+
+static bool buffer_contains_utf8(const uint8_t* buf, size_t len, const char* ascii) {
+    size_t alen = strlen(ascii);
+    if (alen == 0 || len < alen) return false;
+    return memmem(buf, len, ascii, alen) != nullptr;
+}
+
+static bool buffer_contains_utf16le(const uint8_t* buf, size_t len, const char* ascii) {
     size_t alen = strlen(ascii);
     if (alen == 0 || len < alen * 2) return false;
     size_t limit = len - (alen * 2);
-    const unsigned char first_ch = (unsigned char)(*ascii);
+    const uint8_t first_ch = (uint8_t)(*ascii);
     for (size_t i = 0; i <= limit; i++) {
         if (*(buf + i) == first_ch && *(buf + i + 1) == 0) {
             bool match = true;
             for (size_t j = 1; j < alen; j++) {
-                if (*(buf + i + j * 2) != (unsigned char)(*(ascii + j)) || *(buf + i + j * 2 + 1) != 0) {
+                if (*(buf + i + j * 2) != (uint8_t)(*(ascii + j)) || *(buf + i + j * 2 + 1) != 0) {
                     match = false;
                     break;
                 }
@@ -38,6 +57,121 @@ static bool buffer_contains_utf16le(const unsigned char* buf, size_t len, const 
         }
     }
     return false;
+}
+
+static bool matches_blocked_pkg(const uint8_t* buf, size_t len) {
+    for (int k = 0; *(BLOCKED_PKGS + k) != nullptr; k++) {
+        const char* pkg = *(BLOCKED_PKGS + k);
+        if (buffer_contains_utf8(buf, len, pkg) || buffer_contains_utf16le(buf, len, pkg)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool check_manifest_in_zip(int fd) {
+    struct stat st;
+    if (fstat(fd, &st) != 0 || st.st_size < 22) return false;
+    off_t file_size = st.st_size;
+
+    // Cari End of Central Directory (EOCD) dari belakang file (maks 66 KB terakhir)
+    size_t tail_len = file_size > 66000 ? 66000 : (size_t)file_size;
+    uint8_t* tail = (uint8_t*)malloc(tail_len);
+    if (!tail) return false;
+
+    off_t tail_off = file_size - (off_t)tail_len;
+    if (pread(fd, tail, tail_len, tail_off) != (ssize_t)tail_len) {
+        free(tail);
+        return false;
+    }
+
+    off_t cd_offset = -1;
+    uint32_t cd_size = 0;
+    uint16_t cd_entries = 0;
+    for (ssize_t i = (ssize_t)tail_len - 22; i >= 0; i--) {
+        if (read_le32(tail + i) == 0x06054b50) {
+            cd_entries = read_le16(tail + i + 10);
+            cd_size = read_le32(tail + i + 12);
+            cd_offset = (off_t)read_le32(tail + i + 16);
+            break;
+        }
+    }
+    free(tail);
+
+    if (cd_offset < 0 || cd_size == 0 || cd_offset + (off_t)cd_size > file_size) {
+        return false;
+    }
+
+    uint8_t* cd = (uint8_t*)malloc(cd_size);
+    if (!cd) return false;
+    if (pread(fd, cd, cd_size, cd_offset) != (ssize_t)cd_size) {
+        free(cd);
+        return false;
+    }
+
+    bool blocked = false;
+    size_t pos = 0;
+    const char* target_name = "AndroidManifest.xml";
+    const size_t target_len = 19;
+
+    for (uint16_t e = 0; e < cd_entries && pos + 46 <= cd_size; e++) {
+        if (read_le32(cd + pos) != 0x02014b50) break;
+        uint16_t method = read_le16(cd + pos + 10);
+        uint32_t comp_size = read_le32(cd + pos + 20);
+        uint32_t uncomp_size = read_le32(cd + pos + 24);
+        uint16_t fname_len = read_le16(cd + pos + 28);
+        uint16_t extra_len = read_le16(cd + pos + 30);
+        uint16_t comment_len = read_le16(cd + pos + 32);
+        off_t local_hdr_off = (off_t)read_le32(cd + pos + 42);
+
+        if (pos + 46 + fname_len > cd_size) break;
+
+        if (fname_len == target_len && memcmp(cd + pos + 46, target_name, target_len) == 0) {
+            if (uncomp_size > 0 && uncomp_size <= 2 * 1024 * 1024 && local_hdr_off + 30 <= file_size) {
+                uint8_t* lhdr = (uint8_t*)malloc(30);
+                if (lhdr && pread(fd, lhdr, 30, local_hdr_off) == 30 && read_le32(lhdr) == 0x04034b50) {
+                    uint16_t l_fname = read_le16(lhdr + 26);
+                    uint16_t l_extra = read_le16(lhdr + 28);
+                    off_t data_off = local_hdr_off + 30 + l_fname + l_extra;
+
+                    if (data_off + (off_t)comp_size <= file_size) {
+                        uint8_t* comp_buf = (uint8_t*)malloc(comp_size);
+                        if (comp_buf && pread(fd, comp_buf, comp_size, data_off) == (ssize_t)comp_size) {
+                            if (method == 0) {
+                                blocked = matches_blocked_pkg(comp_buf, comp_size);
+                            } else if (method == 8) {
+                                uint8_t* uncomp_buf = (uint8_t*)malloc(uncomp_size);
+                                if (uncomp_buf) {
+                                    z_stream strm;
+                                    memset(&strm, 0, sizeof(strm));
+                                    strm.next_in = comp_buf;
+                                    strm.avail_in = comp_size;
+                                    strm.next_out = uncomp_buf;
+                                    strm.avail_out = uncomp_size;
+                                    if (inflateInit2(&strm, -MAX_WBITS) == Z_OK) {
+                                        int ret = inflate(&strm, Z_FINISH);
+                                        if (ret == Z_STREAM_END || ret == Z_OK) {
+                                            blocked = matches_blocked_pkg(uncomp_buf, strm.total_out);
+                                        }
+                                        inflateEnd(&strm);
+                                    }
+                                    free(uncomp_buf);
+                                }
+                            }
+                        }
+                        free(comp_buf);
+                    }
+                }
+                free(lhdr);
+            }
+            break;
+        }
+
+        pos += 46 + fname_len + extra_len + comment_len;
+    }
+
+    free(cd);
+    return blocked;
 }
 
 static bool is_blocked_apk_path(int dirfd, const char* pathname) {
@@ -51,7 +185,7 @@ static bool is_blocked_apk_path(int dirfd, const char* pathname) {
     int fd = orig_openat(dirfd, pathname, O_RDONLY | O_CLOEXEC);
     if (fd < 0) return false;
 
-    unsigned char* hdr = (unsigned char*)calloc(8, 1);
+    uint8_t* hdr = (uint8_t*)calloc(8, 1);
     if (!hdr) {
         close(fd);
         return false;
@@ -66,37 +200,7 @@ static bool is_blocked_apk_path(int dirfd, const char* pathname) {
         return false;
     }
 
-    const size_t CHUNK = 65536;
-    unsigned char* buf = (unsigned char*)malloc(CHUNK + 256);
-    if (!buf) {
-        close(fd);
-        return false;
-    }
-
-    bool blocked = false;
-    size_t carry = 0;
-    size_t total_read = 0;
-    const size_t MAX_SCAN = 2 * 1024 * 1024;
-
-    while (total_read < MAX_SCAN) {
-        ssize_t n = read(fd, buf + carry, CHUNK);
-        if (n <= 0) break;
-        size_t valid = carry + (size_t)n;
-        total_read += (size_t)n;
-
-        for (int k = 0; *(BLOCKED_PKGS + k) != nullptr; k++) {
-            if (buffer_contains_utf16le(buf, valid, *(BLOCKED_PKGS + k))) {
-                blocked = true;
-                break;
-            }
-        }
-        if (blocked) break;
-
-        carry = valid > 128 ? 128 : valid;
-        memmove(buf, buf + valid - carry, carry);
-    }
-
-    free(buf);
+    bool blocked = check_manifest_in_zip(fd);
     close(fd);
     return blocked;
 }
