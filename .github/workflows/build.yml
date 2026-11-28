@@ -21,18 +21,26 @@ jobs:
           $BUILD_TOOLS/d8 --output build $(find build/classes -name "*.class")
           xxd -i -n classes_dex build/classes.dex > jni/dex_bytes.h
 
-      - name: Fetch LSPlant & ShadowHook Static Prebuilts
+      - name: Build Static LSPlant & ShadowHook
         run: |
-          mkdir -p deps
+          NDK=$(ls -d $ANDROID_HOME/ndk/* | sort -V | tail -n 1)
+          CMAKE=$(ls -d $ANDROID_HOME/cmake/*/bin/cmake | sort -V | tail -n 1)
           H="https"
-          D="repo1.maven.org"
-          curl -fSL "$H://$D/maven2/org/lsposed/lsplant/lsplant/6.4/lsplant-6.4.aar" -o deps/lsplant.aar
-          unzip -q deps/lsplant.aar -d deps/lsplant
-          cp deps/lsplant/prefab/modules/lsplant/include/lsplant.hpp jni/
-          curl -fSL "$H://$D/maven2/com/bytedance/android/shadowhook/1.1.1/shadowhook-1.1.1.aar" -o deps/shadowhook.aar
+          G="github.com"
+          git clone --depth 1 --recursive "$H://$G/LSPosed/LSPlant.git" deps/lsplant
+          $CMAKE -S deps/lsplant/lsplant/src/main/jni -B deps/lsplant_build \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-29 \
+            -DANDROID_STL=c++_static \
+            -DBUILD_SHARED_LIBS=OFF
+          $CMAKE --build deps/lsplant_build -j$(nproc)
+          cp deps/lsplant/lsplant/src/main/jni/include/lsplant.hpp jni/
+
+          M="repo1.maven.org"
+          curl -fSL "$H://$M/maven2/com/bytedance/android/shadowhook/1.1.1/shadowhook-1.1.1.aar" -o deps/shadowhook.aar
           unzip -q deps/shadowhook.aar -d deps/shadowhook
           cp deps/shadowhook/prefab/modules/shadowhook/include/shadowhook.h jni/
-          find deps -name "*.a" -o -name "*.so"
 
       - name: Build Standalone Native Zygisk Library
         run: |
@@ -40,14 +48,14 @@ jobs:
           rm -f module/zygisk/*.so
           NDK=$(ls -d $ANDROID_HOME/ndk/* | sort -V | tail -n 1)
           CLANG="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang++"
-          LSPLANT_LIB=$(find deps/lsplant -path "*arm64-v8a*" \( -name "*.a" -o -name "*.so" \) | sort | head -n 1)
-          SHADOW_LIB=$(find deps/shadowhook -path "*arm64-v8a*" \( -name "*.a" -o -name "*.so" \) | sort | head -n 1)
-          echo "Using LSPlant: $LSPLANT_LIB"
-          echo "Using ShadowHook: $SHADOW_LIB"
+          LSPLANT_A=$(find deps/lsplant_build -name "liblsplant.a" | head -n 1)
+          SHADOW_SO=$(find deps/shadowhook -path "*arm64-v8a*" -name "libshadowhook.so" | head -n 1)
+          echo "LSPlant static: $LSPLANT_A"
           $CLANG -std=c++20 -O2 -shared -fPIC \
+            -static-libstdc++ \
             -Ijni \
-            jni/main.cpp "$LSPLANT_LIB" "$SHADOW_LIB" \
-            -llog -ldl \
+            jni/main.cpp "$LSPLANT_A" "$SHADOW_SO" \
+            -Wl,--no-as-needed -llog -ldl \
             -o module/zygisk/arm64-v8a.so
           readelf -d module/zygisk/arm64-v8a.so | grep NEEDED
 
