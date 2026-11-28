@@ -11,7 +11,7 @@ cleanup_all() {
         for apk in "$tmpdir"/*.apk; do
             [ -f "$apk" ] || continue
             if "$CHK" "$apk"; then
-                rm -rf "$tmpdir"
+                printf "invalid" > "$apk"
             fi
         done
     done
