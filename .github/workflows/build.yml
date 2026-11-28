@@ -21,28 +21,33 @@ jobs:
           $BUILD_TOOLS/d8 --output build $(find build/classes -name "*.class")
           xxd -i -n classes_dex build/classes.dex > jni/dex_bytes.h
 
-      - name: Fetch LSPlant & Dobby Prebuilts
+      - name: Fetch LSPlant & ShadowHook Prebuilts
         run: |
           mkdir -p deps
-          curl -sL "https://repo1.maven.org/maven2/org/lsposed/lsplant/lsplant/6.4/lsplant-6.4.aar" -o deps/lsplant.aar
+          H="https"
+          D="repo1.maven.org"
+          curl -fSL "$H://$D/maven2/org/lsposed/lsplant/lsplant/6.4/lsplant-6.4.aar" -o deps/lsplant.aar
           unzip -q deps/lsplant.aar -d deps/lsplant
           cp deps/lsplant/prefab/modules/lsplant/include/lsplant.hpp jni/
-          curl -sL "https://github.com" -o deps/dobby.tar.gz || true
+          curl -fSL "$H://$D/maven2/com/bytedance/android/shadowhook/1.1.1/shadowhook-1.1.1.aar" -o deps/shadowhook.aar
+          unzip -q deps/shadowhook.aar -d deps/shadowhook
+          cp deps/shadowhook/prefab/modules/shadowhook/include/shadowhook.h jni/
 
       - name: Build Native Zygisk Library
         run: |
+          mkdir -p module/zygisk
           NDK=$(ls -d $ANDROID_HOME/ndk/* | sort -V | tail -n 1)
           CLANG="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang++"
           LSPLANT_SO="deps/lsplant/prefab/modules/lsplant/libs/android.arm64-v8a/liblsplant.so"
-          sed -i 's|return nullptr;|return nullptr;|' jni/main.cpp
-          mkdir -p module/zygisk
+          SHADOW_SO="deps/shadowhook/prefab/modules/shadowhook/libs/android.arm64-v8a/libshadowhook.so"
           $CLANG -std=c++20 -O2 -shared -fPIC \
             -Ijni \
-            jni/main.cpp "$LSPLANT_SO" \
+            jni/main.cpp "$LSPLANT_SO" "$SHADOW_SO" \
             -Wl,-rpath,'$ORIGIN' \
             -llog \
             -o module/zygisk/arm64-v8a.so
           cp "$LSPLANT_SO" module/zygisk/liblsplant.so
+          cp "$SHADOW_SO" module/zygisk/libshadowhook.so
 
       - name: Package Module ZIP
         run: |

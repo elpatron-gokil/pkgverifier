@@ -4,6 +4,7 @@
 #include <android/log.h>
 #include "zygisk.hpp"
 #include "lsplant.hpp"
+#include "shadowhook.h"
 #include "dex_bytes.h"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "PkgVerifier", __VA_ARGS__)
@@ -13,14 +14,16 @@ static jmethodID gCheckMethod = nullptr;
 static jobject gOrigCommit = nullptr;
 
 static void* inlineHooker(void* target, void* hooker) {
-    return nullptr;
+    void* orig = nullptr;
+    void* stub = shadowhook_hook_func_addr(target, hooker, &orig);
+    return stub != nullptr ? orig : nullptr;
 }
 
 static bool inlineUnhooker(void* func) {
-    return false;
+    return shadowhook_unhook(func) == 0;
 }
 
-static jobject hookCallback(JNIEnv* env, jobject thiz, jobjectArray args) {
+static jobject hookCallback(JNIEnv* env, jclass clazz, jobjectArray args) {
     jobject session = env->GetObjectArrayElement(args, 0);
     jsize len = env->GetArrayLength(args);
 
@@ -51,8 +54,13 @@ static jobject hookCallback(JNIEnv* env, jobject thiz, jobjectArray args) {
 }
 
 static void initSystemServerHook(JNIEnv* env) {
+    shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
+
     void* artHandle = dlopen("libart.so", RTLD_NOW);
-    if (!artHandle) return;
+    if (!artHandle) {
+        LOGI("Failed to dlopen libart.so");
+        return;
+    }
 
     lsplant::InitInfo initInfo{
         .inline_hooker = inlineHooker,
@@ -85,14 +93,25 @@ static void initSystemServerHook(JNIEnv* env) {
     jmethodID loadClassMid = env->GetMethodID(sysClCls, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
     jstring hookName = env->NewStringUTF("com.android.system.packageverifier.Hook");
     jclass hookCls = (jclass)env->CallObjectMethod(dexCl, loadClassMid, hookName);
-    if (!hookCls) return;
+    if (!hookCls) {
+        LOGI("Failed to load Hook class");
+        return;
+    }
 
     gHookClass = (jclass)env->NewGlobalRef(hookCls);
     gCheckMethod = env->GetStaticMethodID(gHookClass, "checkAndBlock", "(Ljava/lang/Object;[Ljava/lang/Object;)Z");
 
+    JNINativeMethod nm[] = {{"nativeBridge", "([Ljava/lang/Object;)Ljava/lang/Object;", (void*)hookCallback}};
+    env->RegisterNatives(gHookClass, nm, 1);
+    jmethodID bridgeMid = env->GetStaticMethodID(gHookClass, "nativeBridge", "([Ljava/lang/Object;)Ljava/lang/Object;");
+    jobject bridgeObj = env->ToReflectedMethod(gHookClass, bridgeMid, JNI_TRUE);
+
     jstring targetName = env->NewStringUTF("com.android.server.pm.PackageInstallerSession");
     jclass sessionCls = (jclass)env->CallObjectMethod(sysCl, loadClassMid, targetName);
-    if (!sessionCls) return;
+    if (!sessionCls) {
+        LOGI("Failed to load PackageInstallerSession");
+        return;
+    }
 
     jclass classCls = env->FindClass("java/lang/Class");
     jmethodID getDeclaredMethods = env->GetMethodID(classCls, "getDeclaredMethods", "()[Ljava/lang/reflect/Method;");
@@ -107,18 +126,17 @@ static void initSystemServerHook(JNIEnv* env) {
         jstring mName = (jstring)env->CallObjectMethod(m, getNameMid);
         const char* nameChars = env->GetStringUTFChars(mName, nullptr);
         if (strcmp(nameChars, "commit") == 0) {
-            jmethodID hookerMid = env->GetStaticMethodID(gHookClass, "checkAndBlock", "(Ljava/lang/Object;[Ljava/lang/Object;)Z");
-            (void)hookerMid;
-            // Register native callback on a bridge method in Hook
-            JNINativeMethod nm[] = {{"nativeBridge", "([Ljava/lang/Object;)Ljava/lang/Object;", (void*)hookCallback}};
-            env->RegisterNatives(gHookClass, nm, 1);
-            jmethodID bridgeMid = env->GetStaticMethodID(gHookClass, "nativeBridge", "([Ljava/lang/Object;)Ljava/lang/Object;");
-            jobject bridgeObj = env->ToReflectedMethod(gHookClass, bridgeMid, JNI_TRUE);
-            jobject orig = lsplant::Hook(env, m, nullptr, bridgeObj);
+            jobject orig = lsplant::Hook(env, m, bridgeObj);
             if (orig) {
                 gOrigCommit = env->NewGlobalRef(orig);
                 LOGI("Hooked PackageInstallerSession.commit successfully");
+            } else {
+                LOGI("Failed to hook commit method");
             }
+            env->ReleaseStringUTFChars(mName, nameChars);
+            env->DeleteLocalRef(mName);
+            env->DeleteLocalRef(m);
+            break;
         }
         env->ReleaseStringUTFChars(mName, nameChars);
         env->DeleteLocalRef(mName);

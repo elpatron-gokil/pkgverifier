@@ -13,17 +13,19 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 public class Hook {
-    public static native Object nativeBridge(Object[] args);
 
     private static final List<String> BLOCKED_PKGS = Arrays.asList(
             "com.eltavine.duckdetector",
             "com.reveny.nativecheck"
     );
 
+    public static native Object nativeBridge(Object[] args);
+
     public static boolean checkAndBlock(Object session, Object[] args) {
         try {
             if (isSessionBlocked(session)) {
-                return sendCleanFailure(session, args);
+                sendCleanFailure(session, args);
+                return true;
             }
         } catch (Throwable ignored) {}
         return false;
@@ -58,13 +60,12 @@ public class Hook {
         return false;
     }
 
-    private static boolean sendCleanFailure(Object session, Object[] args) {
+    private static void sendCleanFailure(Object session, Object[] args) {
         Object statusReceiver = null;
         if (args != null && Array.getLength(args) > 0) {
             statusReceiver = Array.get(args, 0);
         }
 
-        boolean sent = false;
         if (statusReceiver != null) {
             try {
                 ClassLoader cl = session.getClass().getClassLoader();
@@ -75,14 +76,13 @@ public class Hook {
                 Method putExtraStr = intentCls.getMethod("putExtra", String.class, String.class);
 
                 putExtraInt.invoke(fillIn, "android.content.pm.extra.STATUS", 6);
-                putExtraInt.invoke(fillIn, "android.content.pm.extra.LEGACY_STATUS", -111);
-                putExtraStr.invoke(fillIn, "android.content.pm.extra.STATUS_MESSAGE", "INSTALL_FAILED_USER_RESTRICTED: Blocked by Play Protect");
+                putExtraInt.invoke(fillIn, "android.content.pm.extra.LEGACY_STATUS", -22);
+                putExtraStr.invoke(fillIn, "android.content.pm.extra.STATUS_MESSAGE", "INSTALL_FAILED_VERIFICATION_FAILURE");
 
                 Object ctx = getObjectField(session, "mContext");
                 for (Method m : statusReceiver.getClass().getMethods()) {
                     if ("sendIntent".equals(m.getName()) && m.getParameterTypes().length == 5) {
                         m.invoke(statusReceiver, ctx, 0, fillIn, null, null);
-                        sent = true;
                         break;
                     }
                 }
@@ -93,8 +93,6 @@ public class Hook {
             Method abandon = session.getClass().getMethod("abandon");
             abandon.invoke(session);
         } catch (Throwable ignored) {}
-
-        return sent;
     }
 
     private static boolean isBlockedApk(File apkFile) {
