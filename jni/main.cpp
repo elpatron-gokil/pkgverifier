@@ -126,7 +126,7 @@ static void initSystemServerHook(JNIEnv* env) {
         jstring mName = (jstring)env->CallObjectMethod(m, getNameMid);
         const char* nameChars = env->GetStringUTFChars(mName, nullptr);
         if (strcmp(nameChars, "commit") == 0) {
-            jobject orig = lsplant::Hook(env, m, bridgeObj);
+            jobject orig = lsplant::Hook(env, m, nullptr, bridgeObj);
             if (orig) {
                 gOrigCommit = env->NewGlobalRef(orig);
                 LOGI("Hooked PackageInstallerSession.commit successfully");
