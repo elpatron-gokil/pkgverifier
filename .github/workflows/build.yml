@@ -21,34 +21,17 @@ jobs:
           $BUILD_TOOLS/d8 --output build $(find build/classes -name "*.class")
           xxd -i -n classes_dex build/classes.dex > jni/dex_bytes.h
 
-      - name: Build Static LSPlant & ShadowHook
+      - name: Fetch LSPlant & ShadowHook Prebuilts
         run: |
-          NDK=$(ls -d $ANDROID_HOME/ndk/* | sort -V | tail -n 1)
-          CMAKE=$(ls -d $ANDROID_HOME/cmake/*/bin/cmake | sort -V | tail -n 1)
+          mkdir -p deps
           H="https"
-          G="github.com"
-
-          git clone --depth 1 --branch v6.4 "$H://$G/LSPosed/LSPlant.git" deps/lsplant
-          git -C deps/lsplant submodule update --init --recursive lsplant/src/main/jni/external/dex_builder
-          $CMAKE -S deps/lsplant/lsplant/src/main/jni -B deps/lsplant_build \
-            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
-            -DANDROID_ABI=arm64-v8a \
-            -DANDROID_PLATFORM=android-29 \
-            -DANDROID_STL=c++_static \
-            -DLSPLANT_STANDALONE=ON \
-            -DBUILD_SHARED_LIBS=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-          $CMAKE --build deps/lsplant_build -j$(nproc)
-          cp deps/lsplant/lsplant/src/main/jni/include/lsplant.hpp jni/
-
-          git clone --depth 1 --branch v1.1.1 --recursive "$H://$G/bytedance/android-inline-hook.git" deps/shadowhook
-          $CMAKE -S deps/shadowhook/shadowhook/src/main/cpp -B deps/shadowhook_build \
-            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
-            -DANDROID_ABI=arm64-v8a \
-            -DANDROID_PLATFORM=android-29 \
-            -DANDROID_STL=c++_static \
-            -DBUILD_SHARED_LIBS=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-          $CMAKE --build deps/shadowhook_build -j$(nproc)
-          cp deps/shadowhook/shadowhook/src/main/cpp/include/shadowhook.h jni/
+          D="repo1.maven.org"
+          curl -fSL "$H://$D/maven2/org/lsposed/lsplant/lsplant/6.4/lsplant-6.4.aar" -o deps/lsplant.aar
+          unzip -q deps/lsplant.aar -d deps/lsplant
+          cp deps/lsplant/prefab/modules/lsplant/include/lsplant.hpp jni/
+          curl -fSL "$H://$D/maven2/com/bytedance/android/shadowhook/1.1.1/shadowhook-1.1.1.aar" -o deps/shadowhook.aar
+          unzip -q deps/shadowhook.aar -d deps/shadowhook
+          cp deps/shadowhook/prefab/modules/shadowhook/include/shadowhook.h jni/
 
       - name: Build Standalone Native Zygisk Library
         run: |
@@ -56,16 +39,16 @@ jobs:
           rm -f module/zygisk/*.so
           NDK=$(ls -d $ANDROID_HOME/ndk/* | sort -V | tail -n 1)
           CLANG="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang++"
-          LSPLANT_A=$(find deps/lsplant_build -name "*.a" | tr '\n' ' ')
-          SHADOW_A=$(find deps/shadowhook_build -name "*.a" | tr '\n' ' ')
-          echo "LSPlant archives: $LSPLANT_A"
-          echo "ShadowHook archives: $SHADOW_A"
           $CLANG -std=c++20 -O2 -shared -fPIC \
             -static-libstdc++ \
             -Ijni \
-            jni/main.cpp $LSPLANT_A $SHADOW_A \
+            jni/main.cpp \
             -llog -ldl \
             -o module/zygisk/arm64-v8a.so
+          cp deps/lsplant/prefab/modules/lsplant/libs/android.arm64-v8a/liblsplant.so module/zygisk/
+          cp deps/shadowhook/prefab/modules/shadowhook/libs/android.arm64-v8a/libshadowhook.so module/zygisk/
+          LIBCPP=$(find "$NDK" -path "*aarch64-linux-android*" -name "libc++_shared.so" | head -n 1)
+          cp "$LIBCPP" module/zygisk/
           readelf -d module/zygisk/arm64-v8a.so | grep NEEDED
 
       - name: Package Module ZIP

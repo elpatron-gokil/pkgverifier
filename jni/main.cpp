@@ -4,23 +4,34 @@
 #include <android/log.h>
 #include "zygisk.hpp"
 #include "lsplant.hpp"
-#include "shadowhook.h"
 #include "dex_bytes.h"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "PkgVerifier", __VA_ARGS__)
+
+typedef int (*shadowhook_init_t)(int mode, bool debuggable);
+typedef void* (*shadowhook_hook_func_addr_t)(void* func_addr, void* new_addr, void** orig_addr);
+typedef int (*shadowhook_unhook_t)(void* stub);
+
+typedef bool (*lsplant_init_t)(JNIEnv* env, const lsplant::InitInfo& info);
+typedef jobject (*lsplant_hook_t)(JNIEnv* env, jobject target_method, jobject hooker_object, jobject callback_method);
+
+static shadowhook_hook_func_addr_t fn_shadowhook_hook = nullptr;
+static shadowhook_unhook_t fn_shadowhook_unhook = nullptr;
 
 static jclass gHookClass = nullptr;
 static jmethodID gCheckMethod = nullptr;
 static jobject gOrigCommit = nullptr;
 
 static void* inlineHooker(void* target, void* hooker) {
+    if (!fn_shadowhook_hook) return nullptr;
     void* orig = nullptr;
-    void* stub = shadowhook_hook_func_addr(target, hooker, &orig);
+    void* stub = fn_shadowhook_hook(target, hooker, &orig);
     return stub != nullptr ? orig : nullptr;
 }
 
 static bool inlineUnhooker(void* func) {
-    return shadowhook_unhook(func) == 0;
+    if (!fn_shadowhook_unhook) return false;
+    return fn_shadowhook_unhook(func) == 0;
 }
 
 static jobject hookCallback(JNIEnv* env, jclass clazz, jobjectArray args) {
@@ -54,7 +65,45 @@ static jobject hookCallback(JNIEnv* env, jclass clazz, jobjectArray args) {
 }
 
 static void initSystemServerHook(JNIEnv* env) {
-    shadowhook_init(SHADOWHOOK_MODE_UNIQUE, false);
+    const char* modDir = "/data/adb/modules/pkgverifier/zygisk";
+    char pathBuf[256];
+
+    snprintf(pathBuf, sizeof(pathBuf), "%s/libc++_shared.so", modDir);
+    void* cppHandle = dlopen(pathBuf, RTLD_NOW | RTLD_GLOBAL);
+    if (!cppHandle) {
+        LOGI("dlopen libc++_shared failed: %s", dlerror());
+    }
+
+    snprintf(pathBuf, sizeof(pathBuf), "%s/libshadowhook.so", modDir);
+    void* shadowHandle = dlopen(pathBuf, RTLD_NOW | RTLD_GLOBAL);
+    if (!shadowHandle) {
+        LOGI("dlopen libshadowhook failed: %s", dlerror());
+        return;
+    }
+
+    snprintf(pathBuf, sizeof(pathBuf), "%s/liblsplant.so", modDir);
+    void* lspHandle = dlopen(pathBuf, RTLD_NOW | RTLD_GLOBAL);
+    if (!lspHandle) {
+        LOGI("dlopen liblsplant failed: %s", dlerror());
+        return;
+    }
+
+    auto fn_shadowhook_init = (shadowhook_init_t)dlsym(shadowHandle, "shadowhook_init");
+    fn_shadowhook_hook = (shadowhook_hook_func_addr_t)dlsym(shadowHandle, "shadowhook_hook_func_addr");
+    fn_shadowhook_unhook = (shadowhook_unhook_t)dlsym(shadowHandle, "shadowhook_unhook");
+
+    if (!fn_shadowhook_init || !fn_shadowhook_hook || !fn_shadowhook_unhook) {
+        LOGI("Missing shadowhook symbols");
+        return;
+    }
+    fn_shadowhook_init(0, false);
+
+    auto fn_lsplant_init = (lsplant_init_t)dlsym(lspHandle, "_ZN7lsplant4InitEP7_JNIEnvRKNS_8InitInfoE");
+    auto fn_lsplant_hook = (lsplant_hook_t)dlsym(lspHandle, "_ZN7lsplant4HookEP7_JNIEnvP8_jobjectS3_S3_");
+    if (!fn_lsplant_init || !fn_lsplant_hook) {
+        LOGI("Missing lsplant symbols");
+        return;
+    }
 
     void* artHandle = dlopen("libart.so", RTLD_NOW);
     if (!artHandle) {
@@ -71,7 +120,7 @@ static void initSystemServerHook(JNIEnv* env) {
         .art_symbol_prefix_resolver = nullptr,
     };
 
-    if (!lsplant::Init(env, initInfo)) {
+    if (!fn_lsplant_init(env, initInfo)) {
         LOGI("LSPlant init failed");
         return;
     }
@@ -126,7 +175,7 @@ static void initSystemServerHook(JNIEnv* env) {
         jstring mName = (jstring)env->CallObjectMethod(m, getNameMid);
         const char* nameChars = env->GetStringUTFChars(mName, nullptr);
         if (strcmp(nameChars, "commit") == 0) {
-            jobject orig = lsplant::Hook(env, m, nullptr, bridgeObj);
+            jobject orig = fn_lsplant_hook(env, m, nullptr, bridgeObj);
             if (orig) {
                 gOrigCommit = env->NewGlobalRef(orig);
                 LOGI("Hooked PackageInstallerSession.commit successfully");
