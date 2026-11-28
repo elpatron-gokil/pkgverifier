@@ -35,6 +35,7 @@ jobs:
           CLANG="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang++"
           LSPLANT_SO="deps/lsplant/prefab/modules/lsplant/libs/android.arm64-v8a/liblsplant.so"
           sed -i 's|return nullptr;|return nullptr;|' jni/main.cpp
+          mkdir -p module/zygisk
           $CLANG -std=c++20 -O2 -shared -fPIC \
             -Ijni \
             jni/main.cpp "$LSPLANT_SO" \
