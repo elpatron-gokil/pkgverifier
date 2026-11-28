@@ -276,3 +276,20 @@ private:
 };
 
 REGISTER_ZYGISK_MODULE(PkgVerifierModule)
+        register_hooks_for_lib(api, "/apex/com.android.art/lib64/libjavacore.so");
+        register_hooks_for_lib(api, "/system/lib64/libziparchive.so");
+        register_hooks_for_lib(api, "/apex/com.android.art/lib64/libziparchive.so");
+        register_hooks_for_lib(api, "/system/lib64/libbase.so");
+        register_hooks_for_lib(api, "/apex/com.android.art/lib64/libbase.so");
+
+        if (api->pltHookCommit()) {
+            LOGI("PLT hooks committed for installer");
+        }
+    }
+
+private:
+    zygisk::Api *api = nullptr;
+    JNIEnv *env = nullptr;
+};
+
+REGISTER_ZYGISK_MODULE(PkgVerifierModule)
