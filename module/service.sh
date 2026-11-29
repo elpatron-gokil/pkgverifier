@@ -3,7 +3,7 @@ MODDIR="${0%/*}"
 CHK="$MODDIR/pkgv_chk"
 (
 while [ "$(getprop sys.boot_completed)" != "1" ]; do sleep 1; done
-TARGETS="com.eltavine.duckdetector com.reveny.nativecheck"
+TARGETS="com.eltavine.duckdetector"
 enforce_block() {
     for tmpdir in /data/app/vmdl*.tmp; do
         [ -d "$tmpdir" ] || continue

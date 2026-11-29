@@ -8,7 +8,6 @@
 
 static const char* BLOCKED_PKGS[] = {
     "com.eltavine.duckdetector",
-    "com.reveny.nativecheck",
     nullptr
 };
 

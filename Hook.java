@@ -15,8 +15,7 @@ import java.util.zip.ZipFile;
 public class Hook {
 
     private static final List<String> BLOCKED_PKGS = Arrays.asList(
-            "com.eltavine.duckdetector",
-            "com.reveny.nativecheck"
+            "com.eltavine.duckdetector"
     );
 
     public static native Object nativeBridge(Object[] args);

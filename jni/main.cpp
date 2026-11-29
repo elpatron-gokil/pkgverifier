@@ -20,7 +20,6 @@ static int (*orig_open)(const char*, int, ...) = nullptr;
 
 static const char* BLOCKED_PKGS[] = {
     "com.eltavine.duckdetector",
-    "com.reveny.nativecheck",
     nullptr
 };
 
